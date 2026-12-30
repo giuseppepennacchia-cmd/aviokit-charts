@@ -6,6 +6,10 @@ on:
       edition:
         description: Data dell'edizione, AAAA-MM-GG
         required: true
+      tool:
+        type: choice
+        options: [survey, frames, corners]
+        default: corners
 permissions:
   contents: read
 jobs:
@@ -20,10 +24,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: pip install -q rasterio==1.5.2 pillow numpy
-      - run: python tools/survey.py "$EDITION" "$SHARD" 4
+      - run: python "tools/$TOOL.py" "$EDITION" "$SHARD" 4
         env:
           EDITION: ${{ inputs.edition }}
           SHARD: ${{ matrix.shard }}
+          TOOL: ${{ inputs.tool }}
       - uses: actions/upload-artifact@v4
         with:
           name: survey-${{ matrix.shard }}
