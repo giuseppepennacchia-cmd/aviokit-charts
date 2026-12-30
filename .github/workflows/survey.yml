@@ -28,3 +28,23 @@ jobs:
         with:
           name: survey-${{ matrix.shard }}
           path: out
+  # Le viste vanno sul ramo «survey», riscritto ogni volta: è solo materiale di controllo.
+  publish:
+    needs: survey
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          path: views
+          merge-multiple: true
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan survey
+          git rm -rfq --cached .
+          git add views
+          git commit -qm "Viste di controllo"
+          git push -f origin survey
