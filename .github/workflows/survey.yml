@@ -8,7 +8,7 @@ on:
         required: true
       tool:
         type: choice
-        options: [survey, frames, corners]
+        options: [survey, frames, corners, check]
         default: corners
 permissions:
   contents: read
