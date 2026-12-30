@@ -21,7 +21,7 @@ def boxes(sheet):
     """I riquadri coperti. Un foglio inclinato ha un poligono: si riempie di riquadri di un quarto di grado."""
     result = []
     for part in sheet["parts"]:
-        if "polygon" not in part:
+        if "areas" in part:
             result += part["areas"]
             continue
         ring, step = part["polygon"], 0.25
@@ -109,6 +109,17 @@ def draw(store, source, crs, place, clip, zoom):
     return holes
 
 
+def frame_moved(source, crs, place, area):
+    """Se la FAA spostasse la cornice, appena dentro il ritaglio a ovest o a sud ci sarebbe il margine bianco."""
+    west, south, east, north = area
+    inset, white = 1 / 60, source.min(0) >= 252
+    for line in ([(west + inset, v) for v in np.linspace(south + 0.2, north - 0.2, 400)], [(v, south + inset) for v in np.linspace(west + 0.2, east - 0.2, 400)]):
+        xs, ys = transform(4326, crs, [p[0] for p in line], [p[1] for p in line])
+        columns, rows = ((np.array(xs) - place.c) / place.a).astype(int), ((np.array(ys) - place.f) / place.e).astype(int)
+        if white[rows.clip(0, white.shape[0] - 1), columns.clip(0, white.shape[1] - 1)].mean() > 0.6: return True
+    return False
+
+
 def convert(sheet, files, edition, folder):
     begin = time.time()
     store = Store(path := os.path.join(folder, sheet["id"] + ".mbtiles"))
@@ -120,6 +131,8 @@ def convert(sheet, files, edition, folder):
         source = np.moveaxis(table[raster.read(1)], 2, 0)
         zoom = zoom or zoom_for(sheet, abs(raster.transform.a))
         clips = [part["polygon"]] if "polygon" in part else [[(w, s), (e, s), (e, n), (w, n)] for w, s, e, n in part["areas"]]
+        if len(part.get("areas", [])) == 1 and frame_moved(source, raster.crs, raster.transform, part["areas"][0]):
+            raise SystemExit(f"{sheet['id']}: la cornice non è dove dovrebbe")
         for clip in clips:
             holes = draw(store, source, raster.crs, raster.transform, clip, zoom)
             if holes > 0.002: raise SystemExit(f"{sheet['id']}: il ritaglio esce dal foglio per {holes:.1%}")

@@ -1,0 +1,83 @@
+# Ogni lunedì e giovedì guarda se la FAA ha pubblicato un'edizione nuova; se c'è, converte i fogli e li pubblica.
+name: charts
+on:
+  schedule:
+    - cron: "17 6 * * 1,4"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: charts
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      edition: ${{ steps.plan.outputs.edition }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Elenco già pubblicato
+        run: |
+          if gh release view --json tagName > /dev/null 2>&1; then gh release download --pattern index.json; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - id: plan
+        run: python tools/plan.py index.json >> "$GITHUB_OUTPUT"
+      # GitHub spegne i controlli a orario dopo 60 giorni senza commit: uno al mese li tiene accesi.
+      - run: |
+          month=$(date -u +%Y-%m)
+          [ "$(cat last-check.txt 2>/dev/null)" = "$month" ] && exit 0
+          echo "$month" > last-check.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add last-check.txt
+          git commit -qm "Controllo del mese $month"
+          git push -q
+  convert:
+    needs: plan
+    if: needs.plan.outputs.edition != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      max-parallel: 6
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install -q rasterio==1.5.2 pillow numpy
+      - run: python tools/convert.py "$EDITION" "$SHARD" 6
+        env:
+          EDITION: ${{ needs.plan.outputs.edition }}
+          SHARD: ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sheets-${{ matrix.shard }}
+          path: out
+          compression-level: 0
+          retention-days: 3
+  publish:
+    needs: [plan, convert]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EDITION: ${{ needs.plan.outputs.edition }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - run: |
+          if gh release view --json tagName > /dev/null 2>&1; then gh release download --pattern index.json --output old.json; fi
+          python tools/index.py "$EDITION" out old.json index.json
+      # Bozza finché non è completa: chi scarica non trova mai un'edizione a metà.
+      - run: |
+          gh release delete "$EDITION" --yes 2>/dev/null || true
+          gh release create "$EDITION" --draft --title "FAA Sectional charts, $EDITION" --notes "FAA VFR sectional charts effective $EDITION at 0901Z, valid for 56 days. For study only, not for navigation."
+          gh release upload "$EDITION" out/*.mbtiles index.json
+          gh release edit "$EDITION" --draft=false --latest
